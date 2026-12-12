@@ -1,0 +1,4 @@
+/target
+.env
+artifacts/
+.DS_Store
