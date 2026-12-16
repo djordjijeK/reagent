@@ -1,55 +1,44 @@
-use anyhow::Context;
+use reagent::llm::LlmClient;
+use reagent::message::{Message, ModelResponse};
 
-use serde_json::json;
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    let reply = r#"{
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [{
+            "id": "call_0",
+            "type": "function",
+            "function": { "name": "execute", "arguments": "{\"command\":\"ls\"}" }
+        }]
+    }"#;
 
-fn main() -> anyhow::Result<()> {
-    dotenvy::dotenv().context("cannot load .env (copy .env.example to .env)")?;
+    let action: ModelResponse = serde_json::from_str(reply)?;
 
-    let base_url = std::env::var("OPENAI_BASE_URL").context("OPENAI_BASE_URL must be set")?;
-    let model = std::env::var("OPENAI_MODEL").context("OPENAI_MODEL must be set")?;
-    let api_key = std::env::var("OPENAI_API_KEY").context("OPENAI_API_KEY must be set")?;
+    let conversation = [
+        Message::System {
+            content: "You work in a container.".to_owned(),
+        },
+        Message::User {
+            content: "List the files.".to_owned(),
+        },
+        Message::Assistant(action),
+        Message::Tool {
+            tool_call_id: "call_0".to_owned(),
+            content: "a.txt".to_owned(),
+        },
+        Message::User {
+            content: "What is the capital of Netherlands?".to_owned(),
+        },
+    ];
 
-    let prompt = std::env::args()
-        .nth(1)
-        .context("usage: cargo run -- \"<prompt>\"")?;
+    let llm_client = LlmClient::new(
+        "http://localhost:11434/v1".to_owned(),
+        "qwen3.5:9b".to_owned(),
+    )?;
 
-    let body = json!({"model": model, "messages": [{"role": "user", "content": prompt}], "max_tokens": 1024, "reasoning_effort": "low"});
-
-    let client = reqwest::blocking::Client::new();
-    let response = client
-        .post(format!("{base_url}/chat/completions"))
-        .bearer_auth(api_key)
-        .json(&body)
-        .send()
-        .context("cannot reach the model server")?;
-
-    let status = response.status();
-    let text = response.text().context("cannot read response body")?;
-    if !status.is_success() {
-        anyhow::bail!("model server returned {status}: {text}");
-    }
-
-    let data: serde_json::Value =
-        serde_json::from_str(&text).context("response is not valid JSON")?;
-
-    let content = data["choices"][0]["message"]["content"]
-        .as_str()
-        .unwrap_or("(no content)");
-
-    println!("{content}");
-
-    let prompt_tokens = data["usage"]["prompt_tokens"].as_u64().unwrap_or(0);
-    let completion_tokens = data["usage"]["completion_tokens"].as_u64().unwrap_or(0);
-
-    println!("{prompt_tokens} / {completion_tokens}");
+    let model_response: ModelResponse = llm_client.request(&conversation, 4096).await?;
+    println!("{model_response:#?}");
 
     Ok(())
 }
-
-// Step s0.4 (read it): a sample response, with the fields we need.
-// {
-//   "choices": [ { "message": { "role": "assistant",
-//                               "content": "Hello!",          <- the reply (can be missing)
-//                               "reasoning": "..." } } ],     <- the thinking (ignore it)
-//   "usage": { "prompt_tokens": 12, "completion_tokens": 85 } <- token counts
-// }
