@@ -3,6 +3,7 @@ use std::time::Duration;
 use anyhow::{Context, ensure};
 use serde::{Deserialize, Serialize};
 
+use crate::config::{ApiKey, Provider};
 use crate::message::{Message, ModelResponse};
 
 #[derive(Serialize)]
@@ -10,6 +11,9 @@ struct LlmRequest<'a> {
     model: &'a str,
     messages: &'a [Message],
     max_tokens: u32,
+
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reasoning_effort: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -26,12 +30,14 @@ struct LlmAnswer {
 
 pub struct LlmClient {
     http_client: reqwest::Client,
-    base_url: String,
-    model: String,
+    provider: Provider,
+    api_key: Option<ApiKey>,
 }
 
 impl LlmClient {
-    pub fn new(base_url: String, model: String) -> anyhow::Result<Self> {
+    pub fn new(provider: Provider) -> anyhow::Result<Self> {
+        let api_key = provider.api_key()?;
+
         let http_client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(600))
@@ -40,9 +46,13 @@ impl LlmClient {
 
         Ok(Self {
             http_client,
-            base_url,
-            model,
+            provider,
+            api_key,
         })
+    }
+
+    pub fn provider(&self) -> &Provider {
+        &self.provider
     }
 
     pub async fn request(
@@ -51,15 +61,22 @@ impl LlmClient {
         max_tokens: u32,
     ) -> anyhow::Result<ModelResponse> {
         let llm_request = LlmRequest {
-            model: &self.model,
+            model: &self.provider.model,
             messages,
             max_tokens,
+            reasoning_effort: self.provider.reasoning_effort.as_deref(),
         };
 
-        let http_response = self
+        let mut http_request = self
             .http_client
-            .post(format!("{}/chat/completions", self.base_url))
-            .json(&llm_request)
+            .post(format!("{}/chat/completions", self.provider.base_url))
+            .json(&llm_request);
+
+        if let Some(api_key) = &self.api_key {
+            http_request = http_request.bearer_auth(api_key.get());
+        }
+
+        let http_response = http_request
             .send()
             .await
             .context("unable to reach the model server")?;

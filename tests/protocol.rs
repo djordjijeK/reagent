@@ -1,4 +1,5 @@
 use reagent::{
+    config::Provider,
     llm::LlmClient,
     message::{FunctionCall, Message, ModelResponse, ToolCall},
 };
@@ -48,7 +49,15 @@ async fn when_messages_of_every_role_are_sent_then_request_body_is_valid_chat_co
         }),
     ];
 
-    let llm_client = LlmClient::new(mocked_server.uri(), "llm-model".to_owned()).unwrap();
+    let provider = Provider {
+        base_url: mocked_server.uri(),
+        model: "llm-model".to_owned(),
+        reasoning_effort: Some("low".to_owned()),
+        api_key_env: None,
+    };
+
+    let llm_client = LlmClient::new(provider).unwrap();
+
     let model_response = llm_client.request(&conversation, 256).await.unwrap();
 
     assert_eq!(
@@ -63,6 +72,7 @@ async fn when_messages_of_every_role_are_sent_then_request_body_is_valid_chat_co
         body,
         json!({
             "model": "llm-model",
+            "reasoning_effort": "low",
             "max_tokens": 256,
             "messages": [
                 { "role": "system", "content": "You are helpful assistant! Answer user questions correctly!" },
